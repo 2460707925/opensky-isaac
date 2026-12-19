@@ -162,6 +162,27 @@ curl -X POST http://127.0.0.1:8081/v1/vram \
   -H 'Content-Type: application/json' -d '{"reserve_mib": 0}'
 ```
 
+### 6. One-command real pick
+
+When Strata and IsaacLab are already installed, the whole real pick can run from one command:
+
+```sh
+./scripts/run_real_pick.sh
+```
+
+It checks Strata, reserves 6000 MiB, starts the bridge if 8765 is free, resets the scene, runs the pick, then stops the bridge and releases the VRAM. An already-running bridge is left alone.
+
+```sh
+./scripts/run_real_pick.sh \
+  --request "pick up the cube" \
+  --model qwen4-35b-a3b-balanced \
+  --vlm-base http://127.0.0.1:8081/v1 \
+  --reserve-mib 6000 \
+  --trace runs/my-pick.jsonl
+```
+
+It prints the agent exit code, trace path, and bridge log path. Use the manual three-terminal flow above when you want to keep `/view` open during the run.
+
 ## Harness v0.2 (P0)
 
 The harness now owns the robot loop instead of passing raw HTTP through the model:

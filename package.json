@@ -9,6 +9,6 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "check": "for f in lib/*.js harness/*.js agent/*.js mock/*.js test/*.js; do node --check \"$f\" || exit 1; done && python3 -m py_compile bridge/*.py scripts/*.py"
+    "check": "for f in lib/*.js harness/*.js agent/*.js mock/*.js test/*.js; do node --check \"$f\" || exit 1; done && for f in scripts/*.sh; do bash -n \"$f\" || exit 1; done && python3 -m py_compile bridge/*.py scripts/*.py"
   }
 }
