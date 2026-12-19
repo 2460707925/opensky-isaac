@@ -41,20 +41,23 @@ No changes are made to Opensky core. The agent imports `app/vercel.js` and reuse
 
 ### Designed to extend
 
-The stable seam is the two-endpoint contract between the agent and the simulator:
+The stable seam is the versioned **`opensky-robot/1`** protocol:
 
-- `GET /screen` returns the current camera frame.
-- `POST /act` accepts Opensky's existing `desktop` steps.
+- `GET /rbp/info` declares the robot's task, cameras, pointer support, and units.
+- `GET /rbp/observe` returns one camera frame plus robot state.
+- `POST /rbp/act` accepts Opensky's existing `desktop` steps and returns `{ok, halt, text, state}`.
+- `POST /rbp/goto` points the active tool at normalized `(x, y)`.
+- `POST /rbp/reset`, `/rbp/hold`, `/rbp/resume` own lifecycle and the software E-stop.
 
-IsaacLab is the first backend. A new robot, sensor stack, or simulator only needs to implement those two endpoints; the VLM prompt and tool schema stay unchanged.
+A new robot, sensor stack, or simulator implements these endpoints; the prompt, agent loop, and safety rules stay unchanged. See [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## How it works
 
 ```mermaid
 flowchart LR
     VLM["Strata / Qwen4 VLM<br/>OpenAI-compatible"] <-->|"chat + tools"| Agent["Opensky agent loop<br/>CustomGateway"]
-    Agent -->|"GET /screen"| Bridge["IsaacLab bridge<br/>127.0.0.1:8765"]
-    Agent -->|"POST /act<br/>click / double_click"| Bridge
+    Agent -->|"GET /rbp/observe"| Bridge["IsaacLab bridge<br/>127.0.0.1:8765"]
+    Agent -->|"POST /rbp/act<br/>click / double_click"| Bridge
     Bridge -->|"raycast + IK"| Sim["IsaacLab<br/>Lift-Cube-Franka-IK-Abs"]
     Sim -->|"RGB-D camera"| Bridge
 ```
@@ -137,7 +140,7 @@ First start loads Isaac Sim and may download assets. Wait for `listening on http
 python3 scripts/check_bridge.py --port 8765 --x 500 --y 500
 ```
 
-It saves `runs/before.jpg` and `runs/after.jpg`, then prints the raycast world point and the TCP state.
+It saves `runs/before.jpg` and `runs/after.jpg`, prints the protocol/task and the raycast world point, and probes `/rbp/hold` before the click (the action must be refused while held). Use `--skip-safety` for a capture-only run.
 
 ### 4. Let the VLM drive
 
@@ -147,7 +150,7 @@ ISAAC_VLM_MODEL=qwen4-35b-a3b-balanced \
 ./scripts/run_agent.sh --request "pick up the cube"
 ```
 
-Add `--json` for newline-delimited events. The agent prints each action, the bridge state after it, and the final answer.
+Add `--json` for newline-delimited events. Add `--trace runs/agent.jsonl` for structured evidence. The agent prints each action, the bridge state after it, and the final answer.
 
 ### 5. Restore VRAM after the demo
 
@@ -157,6 +160,27 @@ If you used Strata's elastic VRAM reserve:
 curl -X POST http://127.0.0.1:8081/v1/vram \
   -H 'Content-Type: application/json' -d '{"reserve_mib": 0}'
 ```
+
+## Harness v0.2 (P0)
+
+The harness now owns the robot loop instead of passing raw HTTP through the model:
+
+- **Fast-path:** exact `stop`, `resume`, `home`, `close`, `open`, `reset` bypass the model entirely.
+- **Software E-stop:** `POST /rbp/hold` sets a halt that is checked between simulation steps; late model replies are dropped by an epoch token.
+- **Success verification:** `double_click` compares the object's z before/after. A failed grasp returns `halt: true`, stops the batch, and makes the CLI exit 1 — the model is never told it succeeded.
+- **Trace:** `--trace runs/agent.jsonl` records turns, actions, bridge results, and halt/status without storing prompt text.
+- **Mock and tests:** a zero-GPU adapter and `npm test` cover the protocol, client, fast-path, hold, failure halt, and trace.
+
+Try the harness without a GPU:
+
+```sh
+npm test
+node mock/mock_robot_server.js 8765
+node agent/opensky_isaac_agent.js --bridge http://127.0.0.1:8765 --request "home" --json
+node agent/opensky_isaac_agent.js --bridge http://127.0.0.1:8765 --request "stop" --json
+```
+
+The wire contract is in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Running a local VLM next to Isaac Sim
 
@@ -183,7 +207,7 @@ The agent now sends an explicit 640×480 → 0–1000 conversion rule and sets `
 
 - Fixed single environment, fixed camera, fixed Lift-Cube scene.
 - `click` is a point target, not a grasp pose; success drops when object position or size changes.
-- No independent grasp-success check yet: the bridge reports the sequence, so verify `/state` object height.
+- The bridge now checks object lift after `double_click` and halts the batch when the grasp failed; full task-level success and force/tactile checks are still open.
 - ~30 Hz sim loop; `/act` blocks the loop while it executes.
 - This is a VLM control interface, not a training pipeline (no rewards, no success labels).
 

@@ -1,0 +1,14 @@
+{
+  "name": "opensky-isaac",
+  "version": "0.2.0",
+  "private": true,
+  "description": "A local-first robot harness that lets Opensky's desktop tool loop drive IsaacLab.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "for f in lib/*.js harness/*.js agent/*.js mock/*.js test/*.js; do node --check \"$f\" || exit 1; done && python3 -m py_compile bridge/*.py scripts/*.py"
+  }
+}
