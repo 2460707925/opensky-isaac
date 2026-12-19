@@ -4,11 +4,14 @@
 Usage:
   python3 check_bridge.py --port 8765 --x 500 --y 560
   python3 check_bridge.py --port 8765 --skip-safety   # skip the hold probe
+  python3 check_bridge.py --port 8765 --hold-race     # hold during a long action
 """
 
 import argparse
 import base64
 import json
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -46,6 +49,39 @@ def save_frame(base, path):
         return None
 
 
+def hold_race(base):
+    """Press hold while a long action is executing; the batch must halt."""
+    result = {}
+
+    def run_action():
+        try:
+            result["act"] = post(
+                base + "/rbp/act",
+                {"steps": [{"action": "type", "text": "home"}]},
+            )
+        except Exception as exc:  # noqa: BLE001 - report the race result
+            result["error"] = str(exc)
+
+    thread = threading.Thread(target=run_action, daemon=True)
+    thread.start()
+    time.sleep(0.2)
+    post(base + "/rbp/hold", {"reason": "hold-race"})
+    thread.join(timeout=30)
+    if "error" in result:
+        raise SystemExit("FAIL: action error: " + result["error"])
+    acted = result.get("act") or {}
+    print(
+        "hold race:",
+        "halt=" + str(acted.get("halt")),
+        "reason=" + str(acted.get("halt_reason")),
+        acted.get("text"),
+    )
+    if not acted.get("halt"):
+        raise SystemExit("FAIL: the long action completed before hold")
+    post(base + "/rbp/resume", {})
+    print("hold race: PASS")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
@@ -57,6 +93,11 @@ def main():
         default=str(Path(__file__).resolve().parent.parent / "runs"),
     )
     parser.add_argument("--skip-safety", action="store_true")
+    parser.add_argument(
+        "--hold-race",
+        action="store_true",
+        help="press hold during a long home action (real bridge only)",
+    )
     args = parser.parse_args()
     base = f"http://{args.host}:{args.port}"
 
@@ -78,6 +119,9 @@ def main():
     before = out / "before.jpg"
     save_frame(base, before)
     print("saved", before)
+
+    if args.hold_race:
+        hold_race(base)
 
     if not args.skip_safety:
         post(base + "/rbp/hold", {"reason": "smoke-test"})

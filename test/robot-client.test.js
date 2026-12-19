@@ -30,6 +30,7 @@ test("robot client speaks opensky-robot/1 against the zero-GPU mock", async (t) 
     { action: "double_click", x: 100, y: 100 },
   ]);
   assert.equal(missed.halt, true);
+  assert.equal(missed.halt_reason, "grasp_failed");
   assert.match(missed.text, /did not lift/);
 
   await client.reset();
@@ -45,6 +46,7 @@ test("hold is fail-closed until resume", async (t) => {
   await client.hold("test");
   const blocked = await client.act([{ action: "click", x: 500, y: 500 }]);
   assert.equal(blocked.halt, true);
+  assert.equal(blocked.halt_reason, "operator_hold");
   assert.match(blocked.text, /halted/);
 
   await client.resume();

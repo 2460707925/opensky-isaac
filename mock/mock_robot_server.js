@@ -52,8 +52,8 @@ function startMockRobot({ port = 0, framePath = path.join(__dirname, "frame.jpg"
     };
   }
 
-  function stepResult(text, halt = false) {
-    return { text, halt };
+  function stepResult(text, halt = false, reason = "") {
+    return { text, halt, reason };
   }
 
   function applyClick(step) {
@@ -85,6 +85,7 @@ function startMockRobot({ port = 0, framePath = path.join(__dirname, "frame.jpg"
         return stepResult(
           "Grasp failed: object did not lift. Do not repeat blindly; inspect the screen.",
           true,
+          "grasp_failed",
         );
       }
       case "right_click":
@@ -126,16 +127,19 @@ function startMockRobot({ port = 0, framePath = path.join(__dirname, "frame.jpg"
       return {
         ok: true,
         halt: true,
+        halt_reason: "operator_hold",
         text: "STOP: robot is halted. Resume before acting.",
         state: snapshot(),
       };
     const parts = [];
     let halt = false;
+    let haltReason = "";
     for (const step of steps) {
       const result = applyStep(step);
       parts.push(result.text);
       if (result.halt) {
         halt = true;
+        haltReason = result.reason || "halted";
         break;
       }
     }
@@ -143,6 +147,7 @@ function startMockRobot({ port = 0, framePath = path.join(__dirname, "frame.jpg"
     return {
       ok: true,
       halt,
+      halt_reason: haltReason,
       text: parts.join("\n"),
       state: snapshot(),
     };
@@ -249,6 +254,7 @@ function startMockRobot({ port = 0, framePath = path.join(__dirname, "frame.jpg"
           return sendJson(res, 200, {
             ok: true,
             halt: true,
+            halt_reason: "operator_hold",
             text: "STOP: robot is halted. Resume before acting.",
             state: snapshot(),
           });

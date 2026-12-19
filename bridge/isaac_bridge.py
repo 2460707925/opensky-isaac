@@ -306,10 +306,12 @@ class SimBridge:
         messages = []
         executed = []
         halted = False
+        halt_reason = ""
         if self.halt.is_set():
             return {
                 "ok": True,
                 "halt": True,
+                "halt_reason": "operator_hold",
                 "text": "STOP: " + (self.halt_reason or "operator hold"),
                 "executed": [],
                 "state": self._latest_state(),
@@ -317,6 +319,7 @@ class SimBridge:
         for step in steps:
             if self.halt.is_set():
                 halted = True
+                halt_reason = "operator_hold"
                 messages.append("STOP: " + (self.halt_reason or "operator hold"))
                 break
             action = (step or {}).get("action", "")
@@ -377,6 +380,7 @@ class SimBridge:
                             )
                         else:
                             halted = True
+                            halt_reason = "grasp_failed"
                             messages.append(
                                 f"Grasp failed: the gripper closed but the object did not lift "
                                 f"(z {object_z_before:.3f} -> {object_z_after:.3f}). "
@@ -439,6 +443,7 @@ class SimBridge:
             except Halted as exc:
                 messages.append("STOP: " + str(exc))
                 halted = True
+                halt_reason = "operator_hold"
                 break
             except Exception as exc:  # 单步失败不终止整个批次
                 messages.append(f"{action} failed: {exc}")
@@ -451,6 +456,7 @@ class SimBridge:
         return {
             "ok": True,
             "halt": halted,
+            "halt_reason": halt_reason,
             "text": text,
             "executed": executed,
             "state": state,
@@ -461,6 +467,7 @@ class SimBridge:
         return {
             "ok": True,
             "halt": False,
+            "halt_reason": "",
             "text": text,
             "state": self._latest_state(),
         }
