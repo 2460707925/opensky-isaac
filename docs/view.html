@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opensky robot cell</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0b1020; color: #e7ecf5;
+    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+    padding: 16px 20px; border-bottom: 1px solid #23304d;
+    background: linear-gradient(90deg, #0b1020, #111a33);
+  }
+  h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
+  .muted { color: #8fa1bf; }
+  #conn { margin-left: auto; font-weight: 600; color: #65e0a5; }
+  main {
+    display: grid; grid-template-columns: minmax(0, 1fr) 340px;
+    gap: 18px; padding: 18px; max-width: 1400px; margin: 0 auto;
+  }
+  .camera {
+    border: 1px solid #23304d; border-radius: 14px; overflow: hidden;
+    background: #070b16; min-height: 300px;
+  }
+  .camera img { display: block; width: 100%; height: auto; }
+  aside { display: flex; flex-direction: column; gap: 14px; }
+  .card {
+    border: 1px solid #23304d; border-radius: 14px; padding: 14px;
+    background: #10182c;
+  }
+  .row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; }
+  .row b { font-variant-numeric: tabular-nums; }
+  #halted[data-on="true"] { color: #ff6b6b; }
+  #halted[data-on="false"] { color: #65e0a5; }
+  pre {
+    margin: 8px 0 0; padding: 10px; max-height: 180px; overflow: auto;
+    background: #070b16; border-radius: 8px; color: #a9b8d4; font-size: 12px;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button {
+    border: 1px solid #2c3c5f; border-radius: 10px; padding: 11px 12px;
+    background: #17213a; color: #e7ecf5; font: inherit; font-weight: 650;
+    cursor: pointer;
+  }
+  button:hover { background: #1e2b4b; }
+  button.danger { background: #6b1f2a; border-color: #a83243; grid-column: 1 / -1; }
+  button.danger:hover { background: #842535; }
+  button.safe { background: #123b2d; border-color: #1f7a58; }
+  .note { color: #8fa1bf; font-size: 12px; margin: 0; }
+  #error { color: #ffb3b3; min-height: 18px; }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Opensky robot cell</h1>
+  <span class="muted">opensky-robot/1</span>
+  <span id="conn">connecting…</span>
+</header>
+<main>
+  <div class="camera"><img id="frame" alt="robot camera frame"></div>
+  <aside>
+    <section class="card">
+      <div class="row"><span class="muted">Halted</span><b id="halted" data-on="false">—</b></div>
+      <div class="row"><span class="muted">Halt reason</span><b id="reason">—</b></div>
+      <div class="row"><span class="muted">Gripper</span><b id="gripper">—</b></div>
+      <div class="row"><span class="muted">Object z</span><b id="objectz">—</b></div>
+      <div class="row"><span class="muted">Holding</span><b id="holding">—</b></div>
+      <div class="row"><span class="muted">Success</span><b id="success">—</b></div>
+      <div class="row"><span class="muted">Frame</span><b id="frameid">—</b></div>
+      <pre id="state">waiting for the bridge…</pre>
+    </section>
+    <section class="card buttons">
+      <button id="estop" class="danger">E-STOP</button>
+      <button id="resume" class="safe">Resume</button>
+      <button data-act="home">Home</button>
+      <button data-act="close">Close</button>
+      <button data-act="open">Open</button>
+      <button id="reset">Reset</button>
+    </section>
+    <p class="note">Software hold only. Keep a person at the hardware E-stop for a real robot.</p>
+    <p id="error" role="status"></p>
+  </aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const frame = $("frame");
+let busy = false;
+
+async function post(path, body = {}) {
+  if (busy) return;
+  busy = true;
+  $("error").textContent = "";
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (!response.ok || result.ok !== true)
+      throw Error(result.error || "bridge refused the command");
+    await tick();
+  } catch (error) {
+    $("error").textContent = error.message;
+  } finally {
+    busy = false;
+  }
+}
+
+async function tick() {
+  try {
+    const response = await fetch("/rbp/observe", { cache: "no-store" });
+    if (!response.ok) throw Error("observe returned " + response.status);
+    const observation = await response.json();
+    const state = observation.state || {};
+    frame.src = "data:" + (observation.frame.mime || "image/jpeg") + ";base64," + observation.frame.jpeg;
+    const halted = state.halted === true;
+    $("halted").textContent = halted ? "YES" : "no";
+    $("halted").dataset.on = String(halted);
+    $("reason").textContent = state.halt_reason || "—";
+    $("gripper").textContent = state.gripper === -1 ? "CLOSED" : state.gripper === 1 ? "OPEN" : "—";
+    $("objectz").textContent = Number.isFinite(state.object_pos_w?.[2]) ? state.object_pos_w[2].toFixed(3) + " m" : "—";
+    $("holding").textContent = state.holding === true ? "yes" : state.holding === false ? "no" : "—";
+    $("success").textContent = state.success === true ? "yes" : state.success === false ? "no" : "—";
+    $("frameid").textContent = state.frame_id ?? observation.frame.frame_id ?? "—";
+    $("state").textContent = JSON.stringify(state, null, 2);
+    $("conn").textContent = "live";
+    $("conn").style.color = "#65e0a5";
+  } catch (error) {
+    $("conn").textContent = "offline";
+    $("conn").style.color = "#ff6b6b";
+    $("error").textContent = error.message;
+  }
+}
+
+$("estop").onclick = () => post("/rbp/hold", { reason: "view" });
+$("resume").onclick = () => post("/rbp/resume");
+$("reset").onclick = () => post("/rbp/reset");
+for (const button of document.querySelectorAll("[data-act]")) {
+  button.onclick = () =>
+    post("/rbp/act", { steps: [{ action: "type", text: button.dataset.act }] });
+}
+tick();
+setInterval(tick, 500);
+</script>
+</body>
+</html>

@@ -4,9 +4,17 @@
 
   GET  /health          健康检查
   GET  /state           机器人 / 物体状态
-  GET  /screen          当前相机画面（JPEG）
+  GET  /screen          当前相机画面（JPEG，兼容旧客户端）
   POST /act             {"steps": [...]} 执行 opensky desktop 工具的动作
   POST /reset           重置环境
+  GET  /rbp/info        opensky-robot/1 能力声明
+  GET  /rbp/observe     新协议：相机 + 状态
+  POST /rbp/act         新协议动作端点（含 halt）
+  POST /rbp/goto        新协议指针端点
+  POST /rbp/reset       新协议重置端点
+  POST /rbp/hold        软件急停：在仿真步之间停止
+  POST /rbp/resume      解除 hold
+  GET  /view            浏览器观察 / E-STOP / 人工接管页
 
 动作映射（MVP）：
   click / move / double_click / right_click
@@ -27,6 +35,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import io
 import json
 import queue
@@ -34,6 +43,7 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -100,6 +110,10 @@ class Command:
     future: Future
 
 
+class Halted(Exception):
+    """A software hold arrived while a batch was executing."""
+
+
 class SimBridge:
     def __init__(self, env, args):
         self.env = env
@@ -120,6 +134,9 @@ class SimBridge:
         self.state = {}
         self.cmds: queue.Queue[Command] = queue.Queue()
         self.stop = threading.Event()
+        # Set by POST /rbp/hold from another thread; checked between sim steps.
+        self.halt = threading.Event()
+        self.halt_reason = ""
 
         self.gripper = 1.0
         self.last_point_w = None
@@ -218,6 +235,11 @@ class SimBridge:
                 "tcp_pos_w": [float(x) for x in tcp_pos],
                 "object_pos_w": [float(x) for x in object_pos],
                 "gripper": float(self.gripper),
+                "holding": bool(self.gripper < 0 and float(object_pos[2]) > 0.05),
+                "halted": self.halt.is_set(),
+                "halt_reason": self.halt_reason if self.halt.is_set() else "",
+                # Task-specific readout for the Lift-Cube scene; adapters own success.
+                "success": bool(float(object_pos[2]) > 0.08),
                 "last_point_w": None
                 if self.last_point_w is None
                 else [float(x) for x in self.last_point_w],
@@ -237,10 +259,14 @@ class SimBridge:
 
     def _step(self, n: int = 1):
         for _ in range(max(1, int(n))):
+            if self.halt.is_set():
+                raise Halted(self.halt_reason or "operator hold")
             self.env.step(self.last_action)
             self._capture()
 
     def _reset(self) -> str:
+        self.halt.clear()
+        self.halt_reason = ""
         self.env.reset()
         self.gripper = 1.0
         self.last_action = self._hold_action()
@@ -279,7 +305,20 @@ class SimBridge:
     def execute(self, steps: list) -> dict:
         messages = []
         executed = []
+        halted = False
+        if self.halt.is_set():
+            return {
+                "ok": True,
+                "halt": True,
+                "text": "STOP: " + (self.halt_reason or "operator hold"),
+                "executed": [],
+                "state": self._latest_state(),
+            }
         for step in steps:
+            if self.halt.is_set():
+                halted = True
+                messages.append("STOP: " + (self.halt_reason or "operator hold"))
+                break
             action = (step or {}).get("action", "")
             try:
                 if action in ("click", "move", "double_click", "right_click"):
@@ -307,6 +346,7 @@ class SimBridge:
                     )
                     if action == "double_click":
                         # 接近 -> 下压到物体中部 -> 闭合 -> 抬升
+                        object_z_before = float(self.object.data.root_pos_w[0][2])
                         grasp = np.array(
                             [
                                 float(point_w[0]),
@@ -324,11 +364,24 @@ class SimBridge:
                         self.last_action = self._action_for_point(lift, -1.0)
                         self._step(max(int(self.args.settle_steps), 20))
                         self.last_point_w = lift
+                        object_z_after = float(self.object.data.root_pos_w[0][2])
+                        lifted = object_z_after - object_z_before >= 0.02
                         executed[-1]["grasp_world"] = [float(x) for x in grasp]
-                        messages.append(
-                            f"Grasp: descended to z={grasp[2]:.3f}, closed the gripper, "
-                            f"lifted to z={lift[2]:.3f}."
-                        )
+                        executed[-1]["grasp_z_before"] = object_z_before
+                        executed[-1]["grasp_z_after"] = object_z_after
+                        executed[-1]["lifted"] = lifted
+                        if lifted:
+                            messages.append(
+                                f"Grasp: descended to z={grasp[2]:.3f}, closed the gripper; "
+                                f"object z {object_z_before:.3f} -> {object_z_after:.3f}."
+                            )
+                        else:
+                            halted = True
+                            messages.append(
+                                f"Grasp failed: the gripper closed but the object did not lift "
+                                f"(z {object_z_before:.3f} -> {object_z_after:.3f}). "
+                                "Inspect the new screen; do not repeat this action."
+                            )
                     elif action == "right_click":
                         self.gripper = 1.0
                         self.last_action = self._action_for_point(target, 1.0)
@@ -383,17 +436,34 @@ class SimBridge:
                         f"action '{action}' is not supported by the IsaacLab bridge; ignored."
                     )
                     executed.append({"action": action, "unsupported": True})
+            except Halted as exc:
+                messages.append("STOP: " + str(exc))
+                halted = True
+                break
             except Exception as exc:  # 单步失败不终止整个批次
                 messages.append(f"{action} failed: {exc}")
                 executed.append({"action": action, "error": str(exc)})
+            if halted:
+                break
 
         state = self._latest_state()
         text = "\n".join(messages)
-        return {"ok": True, "text": text, "executed": executed, "state": state}
+        return {
+            "ok": True,
+            "halt": halted,
+            "text": text,
+            "executed": executed,
+            "state": state,
+        }
 
     def _reset_command(self) -> dict:
         text = self._reset()
-        return {"ok": True, "text": text, "state": self._latest_state()}
+        return {
+            "ok": True,
+            "halt": False,
+            "text": text,
+            "state": self._latest_state(),
+        }
 
     # -- 主循环 -----------------------------------------------------------
 
@@ -422,7 +492,8 @@ class SimBridge:
 
             now = time.monotonic()
             if now >= next_tick:
-                self.env.step(self.last_action)
+                if not self.halt.is_set():
+                    self.env.step(self.last_action)
                 self._capture()
                 # 不累积欠账，避免命令处理后追赶大量仿真步
                 next_tick = now + self.step_dt
@@ -437,9 +508,21 @@ class SimBridge:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
 
 
+VIEW_PATH = Path(__file__).resolve().parent.parent / "docs" / "view.html"
+
+
 class Handler(BaseHTTPRequestHandler):
     bridge: SimBridge = None  # 由 main 注入
     server_version = "IsaacBridge/1.0"
+
+    def _send_html(self, body: str):
+        encoded = body.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(encoded)
 
     def log_message(self, fmt, *args):
         print(f"[http] {self.address_string()} {fmt % args}", flush=True)
@@ -472,6 +555,44 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(0.05)
         return None
 
+    def _rbp_info(self):
+        return {
+            "protocol": "opensky-robot/1",
+            "name": "isaaclab-" + self.bridge.args.task,
+            "task": self.bridge.args.task,
+            "arms": ["franka"],
+            "pointer": True,
+            "units": [
+                "click",
+                "move",
+                "double_click",
+                "right_click",
+                "type",
+                "wait",
+                "label",
+                "box",
+                "line",
+            ],
+            "cameras": ["top"],
+            "privileged": False,
+        }
+
+    def _rbp_observe(self):
+        frame = self._wait_frame()
+        if frame is None:
+            return None
+        return {
+            "protocol": "opensky-robot/1",
+            "frame": {
+                "mime": "image/jpeg",
+                "jpeg": base64.b64encode(frame["jpeg"]).decode("ascii"),
+                "w": frame["width"],
+                "h": frame["height"],
+                "frame_id": frame["frame_id"],
+            },
+            "state": self.bridge._latest_state(),
+        }
+
     def do_GET(self):
         if self.path == "/health":
             self._send_json(
@@ -485,6 +606,19 @@ class Handler(BaseHTTPRequestHandler):
             )
         elif self.path == "/state":
             self._send_json(200, {"ok": True, "state": self.bridge._latest_state()})
+        elif self.path == "/rbp/info":
+            self._send_json(200, self._rbp_info())
+        elif self.path == "/rbp/observe":
+            observation = self._rbp_observe()
+            if observation is None:
+                self._send_json(503, {"ok": False, "error": "no frame yet"})
+            else:
+                self._send_json(200, observation)
+        elif self.path in ("/view", "/view/"):
+            if not VIEW_PATH.is_file():
+                self._send_json(404, {"ok": False, "error": "view page not found"})
+                return
+            self._send_html(VIEW_PATH.read_text(encoding="utf-8"))
         elif self.path == "/screen":
             frame = self._wait_frame()
             if frame is None:
@@ -508,13 +642,30 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "error": str(exc)})
             return
 
-        if self.path in ("/act", "/reset"):
-            if self.path == "/act":
+        if self.path in ("/act", "/rbp/act", "/rbp/goto", "/reset", "/rbp/reset"):
+            if self.path in ("/act", "/rbp/act"):
                 steps = payload.get("steps")
                 if not isinstance(steps, list) or not steps or len(steps) > 16:
-                    self._send_json(400, {"ok": False, "error": "steps must be a list of 1..16"})
+                    self._send_json(
+                        400, {"ok": False, "error": "steps must be a list of 1..16"}
+                    )
                     return
                 cmd = Command("act", steps, Future())
+            elif self.path == "/rbp/goto":
+                try:
+                    x = float(payload.get("x"))
+                    y = float(payload.get("y"))
+                except (TypeError, ValueError):
+                    self._send_json(
+                        400, {"ok": False, "error": "goto needs numeric x and y"}
+                    )
+                    return
+                if not (0 <= x <= 1000 and 0 <= y <= 1000):
+                    self._send_json(
+                        400, {"ok": False, "error": "goto needs x/y in 0..1000"}
+                    )
+                    return
+                cmd = Command("act", [{"action": "click", "x": x, "y": y}], Future())
             else:
                 cmd = Command("reset", [], Future())
 
@@ -525,6 +676,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "error": str(exc)})
                 return
             self._send_json(200, result)
+        elif self.path == "/rbp/hold":
+            self.bridge.halt_reason = str(payload.get("reason", "operator"))[:200]
+            self.bridge.halt.set()
+            self._send_json(
+                200,
+                {"ok": True, "halted": True, "reason": self.bridge.halt_reason},
+            )
+        elif self.path == "/rbp/resume":
+            self.bridge.halt.clear()
+            self.bridge.halt_reason = ""
+            self._send_json(200, {"ok": True, "halted": False})
         else:
             self._send_json(404, {"ok": False, "error": "not found"})
 
