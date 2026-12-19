@@ -15,6 +15,12 @@ class FakeGateway {
     if (text === "pick") {
       await this.callbacks.act([{ action: "double_click", x: 500, y: 500 }]);
       this.callbacks.done("picked");
+    } else if (text === "pick-one") {
+      await this.callbacks.act([
+        { action: "click", x: 500, y: 500 },
+        { action: "double_click", x: 500, y: 500 },
+      ]);
+      this.callbacks.done("picked in one reply");
     } else if (text === "miss") {
       await this.callbacks.act([{ action: "double_click", x: 100, y: 100 }]);
     } else {
@@ -77,7 +83,23 @@ test("a model turn can pick, and a failed grasp stops the turn", async (t) => {
   assert.match(missed, /STOP/);
   assert.equal(session.status, "failed");
   assert.equal(mock.state.object_pos_w[2], 0.113);
-  assert.equal(events.some((e) => e.type === "result" && e.halt), true);
+  const halted = events.find((e) => e.type === "result" && e.halt);
+  assert.equal(halted.halt_reason, "grasp_failed");
+  session.close();
+});
+
+test("one reply can click and double_click as a single skill", async (t) => {
+  const mock = await startMockRobot();
+  t.after(() => mock.close());
+  const robot = new RobotClient({ baseUrl: mock.url });
+  const events = [];
+  const session = newSession(robot, events, null);
+
+  assert.equal(await session.run("pick-one"), "picked in one reply");
+  assert.equal(session.status, "ok");
+  assert.equal(mock.state.object_pos_w[2], 0.113);
+  const action = events.find((e) => e.type === "action");
+  assert.equal(action.steps.length, 2);
   session.close();
 });
 

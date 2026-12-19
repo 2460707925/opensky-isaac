@@ -141,7 +141,7 @@ Open **http://127.0.0.1:8765/view** for the camera, live state, E-STOP, resume, 
 python3 scripts/check_bridge.py --port 8765 --x 500 --y 500
 ```
 
-It saves `runs/before.jpg` and `runs/after.jpg`, prints the protocol/task and the raycast world point, and probes `/rbp/hold` before the click (the action must be refused while held). Use `--skip-safety` for a capture-only run.
+It saves `runs/before.jpg` and `runs/after.jpg`, prints the protocol/task and the raycast world point, and probes `/rbp/hold` before the click (the action must be refused while held). Use `--skip-safety` for a capture-only run, or `--hold-race` on a real bridge to press hold during a long action.
 
 ### 4. Let the VLM drive
 
@@ -168,8 +168,9 @@ The harness now owns the robot loop instead of passing raw HTTP through the mode
 
 - **Fast-path:** exact `stop`, `resume`, `home`, `close`, `open`, `reset` bypass the model entirely.
 - **Software E-stop:** `POST /rbp/hold` sets a halt that is checked between simulation steps; late model replies are dropped by an epoch token.
-- **Success verification:** `double_click` compares the object's z before/after. A failed grasp returns `halt: true`, stops the batch, and makes the CLI exit 1 — the model is never told it succeeded.
-- **Trace:** `--trace runs/agent.jsonl` records turns, actions, bridge results, and halt/status without storing prompt text.
+- **Success verification:** `double_click` compares the object's z before/after. A failed grasp returns `halt: true` with `halt_reason: "grasp_failed"`, stops the batch, and makes the CLI exit 1 — the model is never told it succeeded.
+- **One-reply pick:** the prompt asks for `click` + `double_click` in the same steps array; the bridge settles each step. The mock VLM has a `--combined` mode and a test covers the one-reply path.
+- **Trace:** `--trace runs/agent.jsonl` records turns, actions, bridge results, `halt_reason`, and timings without storing prompt text.
 - **Human view:** `http://127.0.0.1:8765/view` shows the camera, `halted`/reason, object height, holding/success, and E-STOP / resume / home / close / open / reset buttons. It is a software hold; a real robot still needs a hardware E-stop.
 - **Mock and tests:** a zero-GPU adapter and `npm test` cover the protocol, client, fast-path, hold, failure halt, trace, and the view page.
 

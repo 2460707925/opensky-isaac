@@ -95,12 +95,14 @@ class Handler(BaseHTTPRequestHandler):
         finish = "stop"
 
         if has_tools and tool_turns == 0:
-            message["tool_calls"] = tool_call(
-                "desktop",
-                [{"action": "click", "x": ARGS.x, "y": ARGS.y}],
-            )
+            steps = [{"action": "click", "x": ARGS.x, "y": ARGS.y}]
+            if ARGS.combined:
+                steps.append(
+                    {"action": "double_click", "x": ARGS.x, "y": ARGS.y}
+                )
+            message["tool_calls"] = tool_call("desktop", steps)
             finish = "tool_calls"
-        elif has_tools and tool_turns == 1:
+        elif has_tools and tool_turns == 1 and not ARGS.combined:
             message["tool_calls"] = tool_call(
                 "desktop",
                 [{"action": "double_click", "x": ARGS.x, "y": ARGS.y}],
@@ -134,6 +136,11 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--x", type=float, default=500.0, help="normalized click x (0..1000)")
     parser.add_argument("--y", type=float, default=500.0, help="normalized click y (0..1000)")
+    parser.add_argument(
+        "--combined",
+        action="store_true",
+        help="send click + double_click in one tool call (one-reply pick)",
+    )
     ARGS = parser.parse_args()
     server = ThreadingHTTPServer((ARGS.host, ARGS.port), Handler)
     server.daemon_threads = True

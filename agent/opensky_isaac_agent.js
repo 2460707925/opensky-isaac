@@ -59,7 +59,9 @@ function reporter({ json }) {
           (event.state.object_pos_w
             ? "object=[" + event.state.object_pos_w.map((x) => x.toFixed(3)).join(", ") + "]"
             : "") +
-          (event.halt ? "  STOP" : "") +
+          (event.halt
+            ? "  STOP" + (event.halt_reason ? "(" + event.halt_reason + ")" : "")
+            : "") +
           "\n",
       );
     }

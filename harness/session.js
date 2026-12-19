@@ -12,7 +12,7 @@ The screenshot is 640 x 480 in this setup. Coordinates are normalized to 1000 x 
 - type: only the words close, open, home, reset are robot commands. Do not type free text.
 - label: highlight a point in the reply only; it does not move the robot.
 - wait: let the simulation run briefly.
-Use one or two actions per call, then inspect the new screenshot. To pick the cube: click its top center, then double_click the same point. Avoid open/press/scroll unless nothing else works.
+Finish the immediate skill in one call when you can: for a pick, send click and double_click at the same normalized point in the same steps array, then inspect the new screenshot. The bridge settles every step, so do not insert a wait between them. Avoid open/press/scroll unless nothing else works.
 If a result starts with STOP or says the grasp failed, do not continue. Report the failure and wait for a person.`;
 
 function loadGateway() {
@@ -58,12 +58,14 @@ function createSession({
       message: result.ok ? result.text : result.message,
       ...(request.started ? { turn_ms: Date.now() - request.started } : {}),
       ...(result.status ? { status: result.status } : {}),
+      ...(result.reason ? { reason: result.reason } : {}),
     });
     if (result.ok) {
       emit({
         type: "done",
         text: result.text,
         ...(result.status ? { status: result.status } : {}),
+        ...(result.reason ? { reason: result.reason } : {}),
       });
       request.resolve(result.text);
     } else {
@@ -80,10 +82,10 @@ function createSession({
     return /^STOP\b/m.test(text) ? text : text + "\n\nSTOP: robot halted.";
   }
 
-  function finishFast(text, status = "ok") {
+  function finishFast(text, status = "ok", reason = "") {
     lastStatus = status;
-    record({ event: "done", message: text, status });
-    emit({ type: "done", text, status });
+    record({ event: "done", message: text, status, ...(reason ? { reason } : {}) });
+    emit({ type: "done", text, status, ...(reason ? { reason } : {}) });
     return text;
   }
 
@@ -126,15 +128,28 @@ function createSession({
       if (!request || request.token !== guard.epoch)
         throw Error("Cancelled: an operator command superseded this turn.");
       const text = body.text || "Executed.";
-      emit({ type: "result", text, state: body.state, halt: !!body.halt });
+      const reason = body.halt_reason || "";
+      emit({
+        type: "result",
+        text,
+        state: body.state,
+        halt: !!body.halt,
+        halt_reason: reason,
+      });
       record({
         event: "result",
         halt: !!body.halt,
+        halt_reason: reason,
         state: body.state,
         ms: Date.now() - started,
       });
       if (body.halt) {
-        settle({ ok: true, text: stoppedText(text), status: "failed" });
+        settle({
+          ok: true,
+          text: stoppedText(text),
+          status: "failed",
+          reason,
+        });
       }
       return text;
     },
@@ -163,14 +178,23 @@ function createSession({
         return finishFast("Environment reset.");
       }
       const body = await robot.act(command.steps);
+      const reason = body.halt_reason || "";
       emit({ type: "action", steps: command.steps });
-      emit({ type: "result", text: body.text, state: body.state, halt: !!body.halt });
+      emit({
+        type: "result",
+        text: body.text,
+        state: body.state,
+        halt: !!body.halt,
+        halt_reason: reason,
+      });
       record({
         event: "result",
         halt: !!body.halt,
+        halt_reason: reason,
         state: body.state,
       });
-      if (body.halt) return finishFast(stoppedText(body.text || "STOP"), "failed");
+      if (body.halt)
+        return finishFast(stoppedText(body.text || "STOP"), "failed", reason);
       return finishFast(body.text || "Executed.");
     } catch (error) {
       failFast(error.message);

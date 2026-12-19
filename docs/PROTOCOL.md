@@ -98,6 +98,7 @@ Response:
 {
   "ok": true,
   "halt": false,
+  "halt_reason": "",
   "text": "click at (500, 511) -> world (0.510, 0.000, 0.046)",
   "executed": [{"action": "click", "x": 500, "y": 511}],
   "state": {"frame_id": 43, "...": "..."}
@@ -107,6 +108,8 @@ Response:
 - `ok: false` means the request was malformed or the adapter refused it.
 - `halt: true` means the batch stopped on a safety event or a failed outcome.
   The harness stops the turn and does not ask the model to retry blindly.
+- `halt_reason` is a short machine-readable code such as `operator_hold` or
+  `grasp_failed`; the trace and CLI use it for failure classification.
 - A batch must check `/rbp/hold` between action steps. It may not run to the
   end after a hold, a refused action, a missed grasp, or a slipped object.
 - Coordinates are normalized to `0..1000` on the current frame, origin top-left.
@@ -148,11 +151,13 @@ success by itself; the adapter or environment owns the success signal.
 1. Serve all endpoints on `127.0.0.1`; no credentials, no redirects.
 2. Check `halt` between action steps and inside long motions.
 3. Verify a grasp with state (object height, holding flag), not with a
-   hard-coded "lifted" message.
+   hard-coded "lifted" message. Return `halt_reason: "grasp_failed"` when it
+   did not lift.
 4. Keep coordinates normalized; declare `pointer` only if `goto` works.
 5. Return clean `text` for the model; keep stack traces in the adapter log.
 6. Run `python3 scripts/check_bridge.py --port <port>` — it checks `/rbp/hold`
-   refuses an action, then clicks and prints state.
+   refuses an action, then clicks and prints state. Add `--hold-race` on a real
+   bridge to press hold during a long action.
 7. Add the adapter to the zero-GPU mock's contract tests (`npm test`).
 
 ## Versioning
