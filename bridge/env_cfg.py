@@ -21,6 +21,8 @@ def make_lift_cfg(
     cam_target=(0.5, 0.0, 0.05),
     focal_length: float = 24.0,
     horizontal_aperture: float = 20.955,
+    object_pose_offset=(0.04, 0.12, 0.0),
+    object_pose_range=None,
 ):
     from isaaclab.sensors import TiledCameraCfg
     from isaaclab.sim import PinholeCameraCfg
@@ -39,14 +41,33 @@ def make_lift_cfg(
     cfg.terminations.object_dropping = None
     cfg.observations.policy.enable_corruption = False
 
-    # 固定物体初始位姿，便于用固定像素做可重复的端到端测试。
-    # 需要随机化时把三个范围改回 (-0.1, 0.1) / (-0.25, 0.25)。
+    # 物体默认偏向一侧，不再正对夹爪下方。
+    # object_pose_range=(x, y, yaw) 会随机化；否则使用 object_pose_offset=(x, y, yaw)。
+    # 两者都是相对默认物体位置的偏移（米 / 弧度）。
     try:
-        cfg.events.reset_object_position.params["pose_range"] = {
-            "x": (0.0, 0.0),
-            "y": (0.0, 0.0),
-            "z": (0.0, 0.0),
-        }
+        if object_pose_range is not None:
+            x, y, yaw = (float(v) for v in object_pose_range)
+            pose_range = {
+                "x": (-x, x),
+                "y": (-y, y),
+                "z": (0.0, 0.0),
+                "roll": (0.0, 0.0),
+                "pitch": (0.0, 0.0),
+                "yaw": (-yaw, yaw),
+            }
+        elif object_pose_offset is not None:
+            x, y, yaw = (float(v) for v in object_pose_offset)
+            pose_range = {
+                "x": (x, x),
+                "y": (y, y),
+                "z": (0.0, 0.0),
+                "roll": (0.0, 0.0),
+                "pitch": (0.0, 0.0),
+                "yaw": (yaw, yaw),
+            }
+        else:
+            pose_range = {"x": (0.0, 0.0), "y": (0.0, 0.0), "z": (0.0, 0.0)}
+        cfg.events.reset_object_position.params["pose_range"] = pose_range
     except (AttributeError, KeyError, TypeError):
         pass
 
