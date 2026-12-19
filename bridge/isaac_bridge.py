@@ -66,6 +66,28 @@ parser.add_argument("--hover", type=float, default=0.02, help="点击目标在�
 parser.add_argument("--grasp-depth", type=float, default=0.035, help="double_click 时从表面向下压的深度 (m)")
 parser.add_argument("--lift-height", type=float, default=0.10, help="闭合夹爪后抬升的高度 (m)")
 parser.add_argument("--plane-z", type=float, default=0.02, help="背景像素射线求交平面高度 (m)")
+parser.add_argument(
+    "--object-pos",
+    type=float,
+    nargs=2,
+    default=(0.04, 0.12),
+    metavar=("X", "Y"),
+    help="物体相对默认位置的水平偏移 (m)；默认不再正对夹爪下方",
+)
+parser.add_argument(
+    "--object-yaw",
+    type=float,
+    default=0.0,
+    help="物体相对默认朝向的 yaw 偏移 (rad)",
+)
+parser.add_argument(
+    "--object-range",
+    type=float,
+    nargs=3,
+    default=None,
+    metavar=("X", "Y", "YAW"),
+    help="在 ±X/±Y/±YAW 内随机放置物体；设置后忽略 --object-pos/--object-yaw",
+)
 parser.add_argument("--settle-steps", type=int, default=10, help="每个动作后的仿真步数")
 parser.add_argument("--gripper-steps", type=int, default=15, help="开/合夹爪后的仿真步数")
 parser.add_argument("--max-depth", type=float, default=8.0)
@@ -699,12 +721,24 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    object_pose_offset = (
+        float(args_cli.object_pos[0]),
+        float(args_cli.object_pos[1]),
+        float(args_cli.object_yaw),
+    )
+    object_pose_range = (
+        tuple(float(v) for v in args_cli.object_range)
+        if args_cli.object_range is not None
+        else None
+    )
     cfg = make_lift_cfg(
         width=args_cli.width,
         height=args_cli.height,
         cam_pos=tuple(args_cli.cam_pos),
         cam_target=tuple(args_cli.cam_target),
         focal_length=args_cli.focal_length,
+        object_pose_offset=object_pose_offset,
+        object_pose_range=object_pose_range,
     )
     env = gym.make(args_cli.task, cfg=cfg).unwrapped
     env.reset()

@@ -80,9 +80,10 @@ One run, real local VLM, real simulation:
 | Signal | Value |
 | --- | --- |
 | VLM | `qwen4-35b-a3b-balanced` on local Strata, OpenAI-compatible |
-| First action | `click (500, 511)` → world `(0.510, 0.000, 0.046)` |
-| Grasp action | `double_click (500, 511)` → close + lift |
-| Object height | `z ≈ 0.021` → `z ≈ 0.113` |
+| Object offset | Default is no longer directly under the gripper: `x=+0.04 m, y=+0.12 m, yaw=0` |
+| First action | `click (591, 553)` → world `(0.562, 0.118, 0.046)` |
+| Grasp action | `double_click (591, 553)` → close + lift |
+| Object height | `z ≈ 0.021` → `z ≈ 0.098` |
 | Gripper | `-1` (closed), cube held above the table |
 
 <table>
@@ -135,6 +136,14 @@ The model ID from `/v1/models` goes to `ISAAC_VLM_MODEL` below. No API key is ne
 First start loads Isaac Sim and may download assets. Wait for `listening on http://127.0.0.1:8765`.
 Open **http://127.0.0.1:8765/view** for the camera, live state, E-STOP, resume, and `home`/`close`/`open`/`reset` teleop buttons.
 
+The cube defaults to a side offset (`x=+0.04 m, y=+0.12 m, yaw=0`), so it is not directly under the gripper. Change it when starting the bridge:
+
+```sh
+./scripts/run_bridge.sh --port 8765 --object-pos 0.04 0.12 --object-yaw 0
+./scripts/run_bridge.sh --port 8765 --object-range 0.10 0.20 0.35  # random
+./scripts/run_bridge.sh --port 8765 --object-pos 0 0 --object-yaw 0  # center, easier
+```
+
 ### 3. Smoke-test the bridge
 
 ```sh
@@ -178,10 +187,13 @@ It checks Strata, reserves 6000 MiB, starts the bridge if 8765 is free, resets t
   --model qwen4-35b-a3b-balanced \
   --vlm-base http://127.0.0.1:8081/v1 \
   --reserve-mib 6000 \
+  --object-pos 0.04 0.12 --object-yaw 0 \
   --trace runs/my-pick.jsonl
 ```
 
-It prints the agent exit code, trace path, and bridge log path. Use the manual three-terminal flow above when you want to keep `/view` open during the run.
+The cube defaults to a side offset (`x=+0.04 m, y=+0.12 m, yaw=0`). Use `--object-pos X Y`, `--object-range X Y YAW` for a random placement, or `--object-center` for the easier centered scene.
+
+It prints the agent exit code, trace path, bridge log path, and the MP4 path. By default it records **camera on top, agent events on the bottom** into `runs/video-<timestamp>/pick.mp4`; use `--no-video` to skip recording, or `--video-fps 15` for a smoother file. Video composition needs `ffmpeg` and Pillow (the bridge already uses Pillow). Use the manual three-terminal flow above when you want to keep `/view` open during the run.
 
 ## Harness v0.2 (P0)
 
@@ -193,6 +205,7 @@ The harness now owns the robot loop instead of passing raw HTTP through the mode
 - **One-reply pick:** the prompt asks for `click` + `double_click` in the same steps array; the bridge settles each step. The mock VLM has a `--combined` mode and a test covers the one-reply path.
 - **Trace:** `--trace runs/agent.jsonl` records turns, actions, bridge results, `halt_reason`, and timings without storing prompt text.
 - **Human view:** `http://127.0.0.1:8765/view` shows the camera, `halted`/reason, object height, holding/success, and E-STOP / resume / home / close / open / reset buttons. It is a software hold; a real robot still needs a hardware E-stop.
+- **Off-center object:** the default cube offset is `x=+0.04 m, y=+0.12 m, yaw=0`; use `--object-pos`, `--object-range`, or `--object-center` on the bridge.
 - **Mock and tests:** a zero-GPU adapter and `npm test` cover the protocol, client, fast-path, hold, failure halt, trace, and the view page.
 
 Try the harness without a GPU:
