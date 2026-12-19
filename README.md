@@ -133,6 +133,7 @@ The model ID from `/v1/models` goes to `ISAAC_VLM_MODEL` below. No API key is ne
 ```
 
 First start loads Isaac Sim and may download assets. Wait for `listening on http://127.0.0.1:8765`.
+Open **http://127.0.0.1:8765/view** for the camera, live state, E-STOP, resume, and `home`/`close`/`open`/`reset` teleop buttons.
 
 ### 3. Smoke-test the bridge
 
@@ -169,7 +170,8 @@ The harness now owns the robot loop instead of passing raw HTTP through the mode
 - **Software E-stop:** `POST /rbp/hold` sets a halt that is checked between simulation steps; late model replies are dropped by an epoch token.
 - **Success verification:** `double_click` compares the object's z before/after. A failed grasp returns `halt: true`, stops the batch, and makes the CLI exit 1 — the model is never told it succeeded.
 - **Trace:** `--trace runs/agent.jsonl` records turns, actions, bridge results, and halt/status without storing prompt text.
-- **Mock and tests:** a zero-GPU adapter and `npm test` cover the protocol, client, fast-path, hold, failure halt, and trace.
+- **Human view:** `http://127.0.0.1:8765/view` shows the camera, `halted`/reason, object height, holding/success, and E-STOP / resume / home / close / open / reset buttons. It is a software hold; a real robot still needs a hardware E-stop.
+- **Mock and tests:** a zero-GPU adapter and `npm test` cover the protocol, client, fast-path, hold, failure halt, trace, and the view page.
 
 Try the harness without a GPU:
 

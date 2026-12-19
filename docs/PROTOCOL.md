@@ -23,8 +23,11 @@ trace. The adapter only owns robot-specific motion, cameras, and state.
 | POST | `/rbp/reset` | Start a new episode; clears a hold |
 | POST | `/rbp/hold` | Stop motion and refuse actions until resume |
 | POST | `/rbp/resume` | Allow actions again |
+| GET | `/view` | Local human page: camera, state, E-STOP, resume, teleop buttons |
 
 All bodies are JSON. A `POST` body may be `{}` when no fields are needed.
+`/view` is not part of the robot protocol; it is a local operator page served
+by the adapter. It uses only the endpoints above and has no authentication.
 
 ### `GET /rbp/info`
 
@@ -63,6 +66,7 @@ The adapter must refuse unknown or unsupported units.
     "gripper": 1,
     "holding": false,
     "halted": false,
+    "halt_reason": "",
     "success": false,
     "last_point_w": null
   }
@@ -70,7 +74,17 @@ The adapter must refuse unknown or unsupported units.
 ```
 
 The harness uses `frame_id` to detect stale frames and `state` to verify
-outcomes. Do not put model prompts or private user text in state.
+outcomes. `success` is adapter-owned and task-specific; for the Lift-Cube
+bridge it means the cube is above the lift threshold. Do not put model prompts
+or private user text in state.
+
+### `GET /view`
+
+A self-contained local operator page. It polls `/rbp/observe`, shows the
+camera, `halted`/`halt_reason`, gripper, object z, holding, success, and a
+state JSON panel. Buttons call `/rbp/hold`, `/rbp/resume`, `/rbp/reset`, and
+`/rbp/act` with `type home|close|open`. It is a software stop only; keep a
+person at the hardware E-stop for a real robot.
 
 ### `POST /rbp/act`
 

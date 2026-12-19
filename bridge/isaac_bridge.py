@@ -14,6 +14,7 @@
   POST /rbp/reset       新协议重置端点
   POST /rbp/hold        软件急停：在仿真步之间停止
   POST /rbp/resume      解除 hold
+  GET  /view            浏览器观察 / E-STOP / 人工接管页
 
 动作映射（MVP）：
   click / move / double_click / right_click
@@ -42,6 +43,7 @@ import threading
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -233,6 +235,11 @@ class SimBridge:
                 "tcp_pos_w": [float(x) for x in tcp_pos],
                 "object_pos_w": [float(x) for x in object_pos],
                 "gripper": float(self.gripper),
+                "holding": bool(self.gripper < 0 and float(object_pos[2]) > 0.05),
+                "halted": self.halt.is_set(),
+                "halt_reason": self.halt_reason if self.halt.is_set() else "",
+                # Task-specific readout for the Lift-Cube scene; adapters own success.
+                "success": bool(float(object_pos[2]) > 0.08),
                 "last_point_w": None
                 if self.last_point_w is None
                 else [float(x) for x in self.last_point_w],
@@ -501,9 +508,21 @@ class SimBridge:
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
 
 
+VIEW_PATH = Path(__file__).resolve().parent.parent / "docs" / "view.html"
+
+
 class Handler(BaseHTTPRequestHandler):
     bridge: SimBridge = None  # 由 main 注入
     server_version = "IsaacBridge/1.0"
+
+    def _send_html(self, body: str):
+        encoded = body.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(encoded)
 
     def log_message(self, fmt, *args):
         print(f"[http] {self.address_string()} {fmt % args}", flush=True)
@@ -595,6 +614,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(503, {"ok": False, "error": "no frame yet"})
             else:
                 self._send_json(200, observation)
+        elif self.path in ("/view", "/view/"):
+            if not VIEW_PATH.is_file():
+                self._send_json(404, {"ok": False, "error": "view page not found"})
+                return
+            self._send_html(VIEW_PATH.read_text(encoding="utf-8"))
         elif self.path == "/screen":
             frame = self._wait_frame()
             if frame is None:

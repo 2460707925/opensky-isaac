@@ -67,6 +67,11 @@ def main():
         print("protocol:", info.get("protocol"), "task:", info.get("task"))
     except urllib.error.HTTPError:
         print("protocol: legacy bridge (no /rbp/info)")
+    try:
+        view = get(base + "/view")
+        print("view:", "ok" if b"E-STOP" in view else "FAIL (no E-STOP)")
+    except urllib.error.HTTPError:
+        print("view: unavailable")
 
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)

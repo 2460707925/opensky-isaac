@@ -7,12 +7,14 @@ const { PROTOCOL, ENDPOINTS } = require("../lib/protocol");
 
 function startMockRobot({ port = 0, framePath = path.join(__dirname, "frame.jpg") } = {}) {
   const frame = fs.readFileSync(framePath);
+  const view = fs.readFileSync(path.join(__dirname, "..", "docs", "view.html"));
   let state;
 
   function resetWorld() {
     state = {
       frame_id: 0,
       halted: false,
+      halt_reason: "",
       gripper: "OPEN",
       object_z: 0.021,
       tcp: [0.466, 0, 0.383],
@@ -30,6 +32,7 @@ function startMockRobot({ port = 0, framePath = path.join(__dirname, "frame.jpg"
       gripper: state.gripper === "CLOSED" ? -1 : 1,
       holding: state.gripper === "CLOSED" && state.object_z > 0.05,
       halted: state.halted,
+      halt_reason: state.halt_reason,
       last_point_w: state.last_point,
       success: state.success,
     };
@@ -219,6 +222,14 @@ function startMockRobot({ port = 0, framePath = path.join(__dirname, "frame.jpg"
         });
         return res.end(frame);
       }
+      if (req.method === "GET" && (route === "/view" || route === "/view/")) {
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Length": view.length,
+          "Cache-Control": "no-store",
+        });
+        return res.end(view);
+      }
 
       if (req.method !== "POST") return sendJson(res, 404, { ok: false, error: "not found" });
       const body = await readJson(req);
@@ -249,10 +260,12 @@ function startMockRobot({ port = 0, framePath = path.join(__dirname, "frame.jpg"
       }
       if (route === ENDPOINTS.hold) {
         state.halted = true;
+        state.halt_reason = String(body.reason || "operator").slice(0, 200);
         return sendJson(res, 200, { ok: true, halted: true, state: snapshot() });
       }
       if (route === ENDPOINTS.resume) {
         state.halted = false;
+        state.halt_reason = "";
         return sendJson(res, 200, { ok: true, halted: false, state: snapshot() });
       }
       return sendJson(res, 404, { ok: false, error: "not found" });
